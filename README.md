@@ -8,9 +8,10 @@ agent, and sends the label to GA4 so you can filter or report on it.
 - **Doesn't flag bounces:** someone who lands and leaves without touching
   anything is never counted as a bot.
 - **Changes nothing on your pages:** no hidden links, no extra elements.
-- **Light:** 7 KB compressed. Heavier checks wait until the page has
-  loaded and the browser is idle, and no single step comes close to the
-  50 ms that counts as a long task.
+- **Light:** 7 KB compressed. The graphics check runs in a background
+  worker, the other checks wait until the page has loaded and the browser
+  is idle, and its longest single step is under 10 ms even on a cheap
+  phone, well short of the 50 ms that counts as a long task.
 - **No false bot names:** the bot-name check has been run against 169,000
   real browser, phone, TV and app user agents, and matches none of them.
 

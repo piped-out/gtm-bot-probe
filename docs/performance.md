@@ -7,44 +7,69 @@ should be noticeable to a visitor, even on a slow phone.
 
 Measured with `npm run perf` on 27 November 2026, on a quiet Linux desktop
 (Intel i7-13700K). The browser was headless Chrome 148 with its CPU slowed
-down 4 times, which is roughly a mid-range phone. There were 10 runs of two
-page views each; each run started a fresh browser.
+down 4 times (roughly a mid-range phone) and 6 times (a cheap phone). There
+were 10 runs of two page views each; each run started a fresh browser.
 
-| Work | Typical | Slowest seen |
-|---|---|---|
-| Start-up (the tag's script running) | 6.3 ms | 7.5 ms |
-| Browser check, step 1 (screen, window, device) | 2.8 ms | 3.6 ms |
-| Browser check, step 2 (automation tools, bot names) | 3.7 ms | 4.2 ms |
-| Browser check, step 3 (graphics card) | 10.2 ms | 11.7 ms |
-| Saving the record (at most every 2 seconds) | 1.1 ms | 1.9 ms |
-| Each mouse move, scroll, wheel or key event | under 0.1 ms | 0.9 ms |
-| Each click | 0.1 ms | 0.9 ms |
-| **All of the tag's work for one page view** | **32.5 ms** | **39.7 ms** |
-| **Longest single block of work** | | **16.5 ms** |
+| Work | 4x typical | 4x slowest | 6x typical | 6x slowest |
+|---|---|---|---|---|
+| Start-up (the tag's script running) | 4.7 ms | 5.0 ms | 6.9 ms | 8.3 ms |
+| Starting the graphics check worker | 1.9 ms | 21.7 ms (once) | 3.0 ms | 3.9 ms |
+| Browser check, step 1 (screen, window, device) | 3.2 ms | 5.4 ms | 5.1 ms | 8.4 ms |
+| Browser check, step 2 (automation tools) | 2.2 ms | 2.5 ms | 3.0 ms | 3.5 ms |
+| Browser check, step 3 (console, bot names) | 1.9 ms | 2.6 ms | 2.3 ms | 2.8 ms |
+| First score and data layer push | 4.0 ms | 4.8 ms | 5.8 ms | 7.7 ms |
+| Each later save (at most every 2 seconds) | 1.0 ms | 1.7 ms | 1.4 ms | 2.5 ms |
+| Each mouse move, scroll, wheel or key event | under 0.1 ms | 1.1 ms | under 0.1 ms | 1.4 ms |
+| Each click | 0.1 ms | 0.9 ms | 0.1 ms | 1.4 ms |
+| **All of the tag's work for one page view** | **27.8 ms** | **48.4 ms** | **38.0 ms** | **43.4 ms** |
+| **Longest single block of work** | | **21.7 ms** | | **8.4 ms** |
+
+The total is not one block. It is a few hundred small pieces spread over
+the whole visit (about ten seconds in the test). What can make a page feel
+slow is a single block: browsers count any block of 50 ms or more as a
+"long task". The tag's longest block is usually under 8 ms, even on a cheap
+phone. Starting the graphics worker once took 21.7 ms, in one page view out
+of 60; two repeat runs at 4x stayed under 7.5 ms.
 
 Each page view in the test included 15 mouse strokes, 10 wheel scrolls, a
 click and 13 typed characters, so the totals include a busy visitor's
-events. A visitor who just reads costs less.
+events. A visitor who just reads costs less. The test's own timing adds a
+little to each of the 227 mouse moves, so the mouse figures are on the high
+side.
 
-With the CPU slowed 6 times (a cheap phone), the typical total was 49 ms
-and the longest single block was 42 ms.
-
-Browsers count any block of work of 50 ms or more as a "long task", the
-kind that can make a page feel sluggish. The tag stays under that even on
-the slowest setting.
-
-The tag file is 18 KB, or 7 KB compressed, about the size of a small
+The tag file is 19 KB, or 7 KB compressed, about the size of a small
 image.
+
+### Before the November 2026 changes
+
+The earlier version, measured the same way at 6x, had a longest block of
+29 ms and a total of 48 ms per page view. Most of the difference is the
+graphics check, which used to create its WebGL context on the page's own
+thread: 11 to 16 ms in one unbreakable call in headless Chrome, and up to
+about 50 ms in desktop Chrome on a Mac on the first page after the browser
+started.
+
+Earlier versions of this page also reported a 42 ms longest block at 6x.
+That was the test's mistake: straight after any script that runs for a
+while, Chrome draws the page for the first time, and the test counted that
+drawing as the tag's start-up. A plain 15 ms wait in place of the tag
+showed the same jump. The test now times start-up inside the tag's own
+script.
 
 ## Why it's cheap
 
 - **Nothing heavy before the page loads.** At start-up the tag reads a
-  handful of values and attaches its listeners. The browser checks wait for
-  the page's `load` event.
-- **Heavy work in small pieces, in idle time.** The three browser checks
-  each run in their own `requestIdleCallback`, so the browser fits them
-  between other work. On Safari, which lacks it, they fall back to a
-  1 ms `setTimeout`.
+  handful of values and attaches its listeners. Even its storage write
+  waits. The browser checks wait for the page's `load` event.
+- **The graphics check runs off the page's thread.** Reading the graphics
+  card name means creating a WebGL context, one call that can't be split
+  up. The tag does it in a background worker on a 1-pixel
+  `OffscreenCanvas`, so the page only pays a few milliseconds to start the
+  worker.
+- **Everything else in small pieces, in idle time.** The other browser
+  checks and the first score each run in their own `requestIdleCallback`,
+  so the browser fits them between other work. On Safari, which lacks it,
+  they use a 1 ms `setTimeout` instead.
 - **Event handlers only record numbers.** A mouse move stores a time and a
   position. A click reads the element's position at the moment the button
   goes down, when the browser already knows the layout, so it never forces
@@ -52,8 +77,8 @@ image.
 - **No timers running in the background.** The tag scores the visit when
   something has happened, at most every 2 seconds, and only in idle time.
   On a page where nothing happens, it does nothing.
-- **The graphics check cleans up after itself.** It uses a 1-pixel WebGL
-  canvas in low-power mode and releases it straight away.
+- **The graphics check cleans up after itself.** It asks for a low-power
+  context, and the worker closes as soon as it has answered.
 - **Bounded memory.** Everything recorded has a cap: 300 mouse points, 50
   clicks, 200 keys. The page observers that watch for AI agent markers
   switch off after 30 unexpected changes.
@@ -62,12 +87,16 @@ image.
 
 ## The graphics card check on real machines
 
-These numbers come from headless Chrome, which draws graphics in software.
-On a real computer the graphics check (step 3) usually costs about the
-same. It can cost up to about 50 ms on the first page after the browser
-starts, while the graphics driver warms up (measured in desktop Chrome on a
-Mac, with the CPU slowed 4 times). It still runs in idle time after the
-page has loaded, so it doesn't delay anything the visitor sees.
+The worker answers the same way in headless Chrome (SwiftShader) and in
+desktop Chrome on a Mac (Apple M2 Max). On a real machine the WebGL call
+inside the worker can still take up to about 50 ms on the first page after
+the browser starts, while the graphics driver warms up, but the page
+doesn't wait for it.
+
+Sites whose Content Security Policy doesn't allow `blob:` workers block the
+worker. The check then records `weak:gpu_check_failed:worker_blocked` and
+the visit is scored without the graphics card; see
+[Install](install.md#content-security-policy).
 
 ## Measure it yourself
 

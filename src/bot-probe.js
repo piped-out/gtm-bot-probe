@@ -27,20 +27,35 @@
   function native(fn) { return /\[native code\]/.test(Function.prototype.toString.call(fn)); }
 
   // ---------------- Fingerprint ----------------
-  function webgl() {
-    var c = document.createElement("canvas");
-    c.width = c.height = 1;
-    var opts = { powerPreference: "low-power", antialias: false, depth: false, stencil: false, alpha: false };
-    var gl = c.getContext("webgl", opts) || c.getContext("experimental-webgl", opts);
-    if (!gl) return { renderer: null, vendor: null };
-    var ext = gl.getExtension("WEBGL_debug_renderer_info");
-    var out = {
-      renderer: ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
-      vendor: ext ? gl.getParameter(ext.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR),
-    };
-    var lose = gl.getExtension("WEBGL_lose_context");
-    if (lose) lose.loseContext();
-    return out;
+  // The graphics card name, read in a background worker. Creating a WebGL
+  // context is one call that can't be split up, costing 10-20 ms on a slow
+  // phone and up to ~50 ms on a desktop's first page while the graphics
+  // driver warms up; in a worker it doesn't touch the page's thread at all.
+  // Sites whose security policy blocks blob: workers get "worker_blocked".
+  var GL_WORKER =
+    "try{var g=new OffscreenCanvas(1,1).getContext('webgl',{powerPreference:'low-power',antialias:false,depth:false,stencil:false,alpha:false}),r=null,v=null;" +
+    "if(g){var e=g.getExtension('WEBGL_debug_renderer_info');r=g.getParameter(e?e.UNMASKED_RENDERER_WEBGL:g.RENDERER);v=g.getParameter(e?e.UNMASKED_VENDOR_WEBGL:g.VENDOR)}" +
+    "postMessage({renderer:r,vendor:v})}catch(x){postMessage({renderer:null,vendor:null,error:'worker_error'})}close()";
+  var GL_TIMEOUT_MS = 5000;
+  var gpuWaiting = null;
+  function startGpu() {
+    var url = null, w = null, timer = null;
+    function finish(gl) {
+      if (fp.gl) return;
+      clearTimeout(timer);
+      if (w) w.terminate();
+      if (url) URL.revokeObjectURL(url);
+      fp.gl = gl;
+      if (gpuWaiting) gpuWaiting();
+    }
+    try {
+      url = URL.createObjectURL(new Blob([GL_WORKER], { type: "text/javascript" }));
+      w = new Worker(url);
+    } catch (e) { return finish({ renderer: null, vendor: null, error: "worker_blocked" }); }
+    w.addEventListener("message", function (e) { finish(e.data); });
+    w.addEventListener("error", function () { finish({ renderer: null, vendor: null, error: "worker_blocked" }); });
+    // A worker that never answers must not stop the visit being scored.
+    timer = setTimeout(function () { finish({ renderer: null, vendor: null, error: "worker_timeout" }); }, GL_TIMEOUT_MS);
   }
   function automationGlobals() {
     var re = /cdc_|\$cdc|__playwright|__pw|puppeteer|selenium|webdriver|domAutomation|callPhantom|_phantom|__nightmare|Cypress|__driver|__fxdriver/i;
@@ -96,6 +111,7 @@
     // The offset, not the zone name: Intl's zone lookup costs ~40ms on a slow phone.
     fp.tzOffset = new Date().getTimezoneOffset();
     if (navigator.userAgentData) fp.uaData = { platform: navigator.userAgentData.platform, mobile: navigator.userAgentData.mobile };
+    recordArrival();
   }
   // ---------------- Self-declared bots ----------------
   // Bots, crawlers and test tools that name themselves in the user agent.
@@ -156,8 +172,8 @@
     }
     return found.length ? found.join("|").slice(0, 100) : null;
   }
-  function collectAutomation() { fp.automationGlobals = safe(automationGlobals); fp.cdpConsole = safe(cdpConsole); fp.declaredBot = declaredBot(fp.ua); }
-  function collectGpu() { fp.gl = safe(webgl); }
+  function collectGlobals() { fp.automationGlobals = safe(automationGlobals); }
+  function collectConsoleAndNames() { fp.cdpConsole = safe(cdpConsole); fp.declaredBot = declaredBot(fp.ua); }
 
   function gpuBucket(r) {
     if (!r || typeof r !== "string") return "gpu_not_found";
@@ -190,7 +206,8 @@
     // Weak signals: recorded, not counted towards the verdict.
     if (/Linux/.test(fp.platform || "") && !/Android/.test(fp.ua)) f.push("weak:linux_desktop");
     if (fp.hasFocus === false) f.push("weak:not_focused_at_load");
-    if (!r) f.push("weak:no_webgl");
+    if (fp.gl && fp.gl.error) f.push("weak:gpu_check_failed:" + fp.gl.error);
+    else if (!r) f.push("weak:no_webgl");
     return f;
   }
 
@@ -296,6 +313,7 @@
     if (document.visibilityState === "visible") b.visibleSince = now();
     else {
       if (b.visibleSince !== null) { b.visibleMs += now() - b.visibleSince; b.visibleSince = null; }
+      recordArrival();
       save(); // mobile browsers often skip pagehide; this is the last reliable moment
     }
   });
@@ -311,8 +329,18 @@
     try { var s = JSON.parse(sessionStorage.getItem(SESSION) || "null"); } catch (e) { s = null; }
     return s && Date.now() - s.last < SESSION_IDLE_MS ? s.pages : [];
   }
-  function recordPage() {
-    var pages = sessionPages().concat([Date.now()]).slice(-50);
+  // The arrival is written in the first idle step, not at start-up, to keep
+  // start-up short, or when the page is left, if that comes first, so bots
+  // that leave before the page loads are still counted. Sorted because a
+  // route change can be recorded before it.
+  var arrivedAt = Date.now(), arrivalRecorded = false;
+  function recordArrival() {
+    if (arrivalRecorded) return;
+    arrivalRecorded = true;
+    recordPage(arrivedAt);
+  }
+  function recordPage(t) {
+    var pages = sessionPages().concat([t]).sort(function (x, y) { return x - y; }).slice(-50);
     try { sessionStorage.setItem(SESSION, JSON.stringify({ last: Date.now(), pages: pages })); } catch (e) { /* storage blocked */ }
   }
   // Single-page-app route changes don't reload the script, so watch the URL.
@@ -320,10 +348,9 @@
     if (location.href === lastHref) return;
     lastHref = location.href;
     navAt = now();
-    recordPage();
+    recordPage(Date.now());
     touch();
   }
-  recordPage();
   addEventListener("popstate", checkNavigation);
   addEventListener("copy", function () { b.copies++; });
 
@@ -394,7 +421,7 @@
     return out;
   }
 
-  function behaviourFlags() {
+  function behaviourFlags(segs) {
     var f = [];
     var n = b.clicks.length;
     if (b.untrusted) f.push("untrusted_events:" + b.untrusted);
@@ -417,7 +444,6 @@
     // touch or pointer press (scrollbar drags and in-page links press first).
     if (b.lateScrolls >= 3 && b.maxScrollY > 200 && b.wheels === 0 && b.keys.length === 0 &&
         b.pointerDowns === 0 && b.touches === 0 && fp.pointerFine) f.push("scroll_without_input");
-    var segs = mouseSegments();
     var robotic = segs.filter(function (g) { return g.straight > 0.995 && g.stepCv < 0.15; }).length;
     if (robotic >= 2 && robotic * 2 > segs.length) f.push("mouse_straight_even:" + robotic + "/" + segs.length);
     // People can't click or type in a tab they can't see or that isn't focused.
@@ -459,7 +485,8 @@
 
   function record() {
     var fpFlags = fingerprintFlags();
-    var bFlags = behaviourFlags();
+    var segs = mouseSegments();
+    var bFlags = behaviourFlags(segs);
     return {
       id: id,
       ts: new Date().toISOString(),
@@ -479,7 +506,7 @@
         elapsedMs: now(), moves: b.moves, clicks: b.clicks, keys: b.keys.length,
         inputs: b.inputs.length, scrolls: b.scrolls, lateScrolls: b.lateScrolls, wheels: b.wheels, maxScrollY: b.maxScrollY,
         pointerDowns: b.pointerDowns, touches: b.touches,
-        mouseSegments: mouseSegments(), background: b.background, visibleMs: visibleMs(), sessionPages: sessionPages().length,
+        mouseSegments: segs, background: b.background, visibleMs: visibleMs(), sessionPages: sessionPages().length,
         firstInteractionMs: b.firstInteraction, copies: b.copies, task: b.task,
         foreignDom: b.foreignDom, mousePathSample: b.path.slice(0, 60),
       },
@@ -559,31 +586,36 @@
   }
 
   // ---------------- Start ----------------
-  // Nothing heavy runs until the page has finished loading. The fingerprint
-  // is then collected one small step per idle period, GPU check last.
-  var steps = [collectDevice, collectAutomation, collectGpu];
+  // Nothing heavy runs until the page has finished loading. Then the
+  // graphics worker starts, and the other checks run one small step per idle
+  // period while it works. Scoring waits for the worker's answer.
+  var steps = [startGpu, collectDevice, collectGlobals, collectConsoleAndNames];
   function nextStep() {
     if (!steps.length) {
-      if (!navigator.permissions) return ready();
-      navigator.permissions.query({ name: "notifications" }).then(
-        function (r) { fp.notificationQuery = r.state; ready(); },
-        function () { fp.notificationQuery = null; ready(); }
-      );
+      if (fp.gl) permissionsThenReady();
+      else gpuWaiting = permissionsThenReady;
       return;
     }
     steps.shift()();
     idle(nextStep);
   }
+  function permissionsThenReady() {
+    if (!navigator.permissions) return ready();
+    navigator.permissions.query({ name: "notifications" }).then(
+      function (r) { fp.notificationQuery = r.state; ready(); },
+      function () { fp.notificationQuery = null; ready(); }
+    );
+  }
   function ready() {
     fpReady = true;
-    save();
+    idle(save); // the first score and dataLayer push, in its own idle period
   }
   function begin() { idle(nextStep); }
   if (document.readyState === "complete") begin();
   else addEventListener("load", begin);
 
   if (TEST) buildPanel();
-  addEventListener("pagehide", save);
+  addEventListener("pagehide", function () { recordArrival(); save(); });
 
   window.__botProbe = {
     current: function () { return fpReady ? record() : null; },

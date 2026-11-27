@@ -14,14 +14,15 @@ const SLOWDOWN = Number(arg("slowdown", 4));
 const RUNS = Number(arg("runs", 5));
 const TAG = fs.readFileSync(path.join(__dirname, "..", "dist", "bot-probe.min.js"), "utf8");
 
-// A plain article page, so layout and scrolling are realistic.
+// A plain article page, so layout and scrolling are realistic. Start-up is
+// timed inside the tag's own script: after any script that runs for a while,
+// Chrome draws the page for the first time, and that isn't the tag's work.
 const para = "<p>" + "Analytics teams want to know which visits are people. ".repeat(12) + "</p>";
 const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>perf</title></head><body>
 <h1>Test article</h1>${para.repeat(40)}
 <input id="q" placeholder="search"> <button id="go">Go</button>
 <script>window.__t0 = performance.now();</script>
-<script>${TAG}</script>
-<script>window.__startup = performance.now() - window.__t0;</script>
+<script>${TAG};window.__startup = performance.now() - window.__t0;</script>
 </body></html>`;
 
 // Runs before the page: wraps timers, idle callbacks and listeners so each
@@ -85,7 +86,7 @@ const ms = x => x.toFixed(2) + " ms";
   }
   server.close();
 
-  if (process.argv.includes("--sequence")) for (const r of runs) for (const v of [r.first, r.second]) console.log(v.log.filter(x => x[0] !== "event:mousemove").map(x => x[0].replace("event:", "") + "=" + x[1].toFixed(1)).join(" "));
+  if (process.argv.includes("--sequence")) for (const r of runs) for (const v of [r.first, r.second]) console.log("startup=" + v.startup.toFixed(1) + " " + v.log.filter(x => x[0] !== "event:mousemove").map(x => x[0].replace("event:", "") + "=" + x[1].toFixed(1)).join(" "));
   const byKind = {};
   for (const r of runs) for (const v of [r.first, r.second]) for (const [k, d] of v.log) (byKind[k] = byKind[k] || []).push(d);
   console.log("Chrome " + (HEADED ? "headed" : "headless") + ", CPU slowed " + SLOWDOWN + "x, " + RUNS + " runs x 2 page views\n");
@@ -97,7 +98,7 @@ const ms = x => x.toFixed(2) + " ms";
   console.log("idle-time work, later pages    median " + ms(idleSecond.median) + ", max " + ms(idleSecond.max));
   for (const k of Object.keys(byKind).filter(k => k !== "idle").sort()) {
     const s = stats(byKind[k]);
-    console.log((k + " (" + s.n + " calls)").padEnd(31) + "median " + ms(s.median) + ", max " + ms(s.max));
+    console.log((k + " (" + s.n + " calls)").padEnd(31) + "median " + ms(s.median) + ", max " + ms(s.max) + ", per page view " + ms(s.total / (RUNS * 2)));
   }
   const perView = runs.flatMap(r => [r.first, r.second]).map(v => v.startup + v.log.reduce((a, x) => a + x[1], 0));
   const pv = stats(perView);

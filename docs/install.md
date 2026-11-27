@@ -119,6 +119,24 @@ for tag to fire** and add `analytics_storage`.
 The GA4 event tag follows your normal Google consent mode settings, like
 any other GA4 tag.
 
+## Content Security Policy
+
+The graphics card check runs in a background worker made from a `blob:`
+URL. If your site sends a Content Security Policy header, it needs to allow
+that:
+
+```
+worker-src 'self' blob:
+```
+
+Without it the browser blocks the worker, and the tag records
+`weak:gpu_check_failed:worker_blocked` instead of the graphics card. The
+visit is still scored, but headless browsers on cloud servers lose one of
+their give-aways (`software_gpu`). Sites without a Content Security Policy
+need nothing. If yours has one, browsers use the first of `worker-src`,
+`child-src`, `script-src` and `default-src` that it sets, and that one
+needs `blob:`.
+
 ## Update
 
 Download the new `gtm/bot-probe-gtm-import.json` and import it with

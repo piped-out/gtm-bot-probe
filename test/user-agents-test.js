@@ -3,7 +3,7 @@
 // Run test/fetch-test-data.sh once first, then: npm test
 const fs = require("fs"), path = require("path");
 const src = fs.readFileSync(path.join(__dirname, "..", "src", "bot-probe.js"), "utf8");
-const body = src.slice(src.indexOf("  var DECLARED_NAMES ="), src.indexOf("  function collectAutomation"));
+const body = src.slice(src.indexOf("  var DECLARED_NAMES ="), src.indexOf("  function collectGlobals"));
 const declaredBot = new Function(body + "\nreturn declaredBot;")();
 const { human, bots } = require("./corpus.js")(path.join(__dirname, "..", "test-data"));
 const cases = require("./cases.js");

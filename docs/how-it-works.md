@@ -13,11 +13,14 @@ again whenever the verdict changes.
 1. **The tag starts** (Tag Manager fires it on DOM Ready). It reads a few
    cheap values at once, such as the automation flag and the user agent. It
    starts listening to mouse, keyboard, scroll and page visibility events.
-2. **After the page's `load` event**, it runs the heavier browser checks in
-   three small steps. Each step waits until the browser is idle, so none of
-   them gets in the way of the page loading or responding.
-3. **First verdict.** When the browser checks are done, it works out a
-   verdict and pushes the first `bot_probe` event.
+2. **After the page's `load` event**, it starts a background worker that
+   reads the graphics card name, then runs the other browser checks in
+   three small steps while the worker works. Each step waits until the
+   browser is idle, so none of them gets in the way of the page loading or
+   responding.
+3. **First verdict.** When the browser checks and the worker are done, it
+   works out a verdict in the next idle period and pushes the first
+   `bot_probe` event.
 4. **During the visit**, each mouse, key or scroll event only records a few
    numbers. At most every 2 seconds, and only if something happened, it
    re-scores the visit in idle time. If the verdict has changed, it pushes a
@@ -53,7 +56,11 @@ on real machines, but useful when you look at a visit by hand:
 - `rtt_0`, which fast connections report
 - `linux_desktop`
 - `not_focused_at_load`
-- `no_webgl`
+- `no_webgl`: the browser has no WebGL in workers, such as Safari before
+  version 17
+- `gpu_check_failed:<reason>`: the graphics worker was blocked by the
+  site's security policy (`worker_blocked`), failed to start
+  (`worker_error`) or didn't answer within 5 seconds (`worker_timeout`)
 
 ## Behaviour checks
 
