@@ -1,0 +1,17 @@
+{
+  "name": "gtm-bot-probe",
+  "version": "0.1.0",
+  "description": "A Google Tag Manager tag that labels each visit as a person, a bot or an AI agent and sends the result to GA4.",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "build": "node build.js",
+    "fetch-test-data": "sh test/fetch-test-data.sh",
+    "test": "node test/user-agents-test.js",
+    "perf": "node test/perf.js"
+  },
+  "devDependencies": {
+    "puppeteer": "^24.43.1",
+    "terser": "^5.36.0"
+  }
+}
