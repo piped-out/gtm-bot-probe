@@ -122,20 +122,25 @@ any other GA4 tag.
 ## Content Security Policy
 
 The graphics card check runs in a background worker made from a `blob:`
-URL. If your site sends a Content Security Policy header, it needs to allow
-that:
+URL. Sites without a Content Security Policy need nothing.
+
+If your site's policy blocks `blob:` workers, the tag still works: it reads
+the graphics card on the page instead and records
+`weak:gpu_check_on_page:worker_blocked`. Two costs come with that:
+- the check takes 10-20 ms of the page's time on a slow phone, in idle
+  time after the page has loaded, instead of 2-4 ms
+- the browser sends your policy's violation report, if you collect them,
+  once a week per visitor (the tag remembers the block)
+
+To avoid both, allow `blob:` workers:
 
 ```
 worker-src 'self' blob:
 ```
 
-Without it the browser blocks the worker, and the tag records
-`weak:gpu_check_failed:worker_blocked` instead of the graphics card. The
-visit is still scored, but headless browsers on cloud servers lose one of
-their give-aways (`software_gpu`). Sites without a Content Security Policy
-need nothing. If yours has one, browsers use the first of `worker-src`,
-`child-src`, `script-src` and `default-src` that it sets, and that one
-needs `blob:`.
+Browsers use the first of `worker-src`, `child-src`, `script-src` and
+`default-src` that your policy sets, so add `blob:` to that one, or add a
+`worker-src` rule.
 
 ## Update
 

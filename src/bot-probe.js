@@ -27,35 +27,83 @@
   function native(fn) { return /\[native code\]/.test(Function.prototype.toString.call(fn)); }
 
   // ---------------- Fingerprint ----------------
-  // The graphics card name, read in a background worker. Creating a WebGL
-  // context is one call that can't be split up, costing 10-20 ms on a slow
-  // phone and up to ~50 ms on a desktop's first page while the graphics
-  // driver warms up; in a worker it doesn't touch the page's thread at all.
-  // Sites whose security policy blocks blob: workers get "worker_blocked".
+  // The graphics card name. Creating a WebGL context is one call that can't
+  // be split up, costing 10-20 ms on a slow phone and up to ~50 ms on a
+  // desktop's first page while the graphics driver warms up. So it is read
+  // in a background worker where the browser allows it, and on the page,
+  // in its own idle period, where it doesn't:
+  //   worker_blocked      the site's security policy blocks blob: workers
+  //   worker_error        the browser has no OffscreenCanvas in workers
+  //   no_webgl_in_worker  no WebGL in workers (some older Safari)
+  //   worker_timeout      no answer within 5 seconds
+  // The first three are remembered for a week (GPU_MEMO), so later pages go
+  // straight to the page check, skipping the worker and the security-policy
+  // report a blocked worker sends.
+  var GL_OPTS = { powerPreference: "low-power", antialias: false, depth: false, stencil: false, alpha: false };
   var GL_WORKER =
-    "try{var g=new OffscreenCanvas(1,1).getContext('webgl',{powerPreference:'low-power',antialias:false,depth:false,stencil:false,alpha:false}),r=null,v=null;" +
-    "if(g){var e=g.getExtension('WEBGL_debug_renderer_info');r=g.getParameter(e?e.UNMASKED_RENDERER_WEBGL:g.RENDERER);v=g.getParameter(e?e.UNMASKED_VENDOR_WEBGL:g.VENDOR)}" +
-    "postMessage({renderer:r,vendor:v})}catch(x){postMessage({renderer:null,vendor:null,error:'worker_error'})}close()";
+    "try{var g=new OffscreenCanvas(1,1).getContext('webgl'," + JSON.stringify(GL_OPTS) + ");" +
+    "if(g){var e=g.getExtension('WEBGL_debug_renderer_info');postMessage({renderer:g.getParameter(e?e.UNMASKED_RENDERER_WEBGL:g.RENDERER),vendor:g.getParameter(e?e.UNMASKED_VENDOR_WEBGL:g.VENDOR)})}" +
+    "else postMessage({error:'no_webgl_in_worker'})}catch(x){postMessage({error:'worker_error'})}close()";
   var GL_TIMEOUT_MS = 5000;
+  var GPU_MEMO = "po_bot_probe_gpu_v1", GPU_MEMO_MS = 7 * 24 * 3600 * 1000;
   var gpuWaiting = null;
+  function gpuDone(gl) {
+    fp.gl = gl;
+    if (gpuWaiting) gpuWaiting();
+  }
+  function webglOnPage() {
+    var c = document.createElement("canvas");
+    c.width = c.height = 1;
+    var gl = c.getContext("webgl", GL_OPTS) || c.getContext("experimental-webgl", GL_OPTS);
+    if (!gl) return { renderer: null, vendor: null };
+    var ext = gl.getExtension("WEBGL_debug_renderer_info");
+    var out = {
+      renderer: ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
+      vendor: ext ? gl.getParameter(ext.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR),
+    };
+    var lose = gl.getExtension("WEBGL_lose_context");
+    if (lose) lose.loseContext();
+    return out;
+  }
+  function gpuOnPage(reason) {
+    idle(function () {
+      var gl;
+      try { gl = webglOnPage(); } catch (e) { gl = { renderer: null, vendor: null, error: "page_error" }; }
+      gl.via = "page";
+      gl.reason = reason;
+      gpuDone(gl);
+    });
+  }
+  function readGpuMemo() {
+    try {
+      var m = JSON.parse(localStorage.getItem(GPU_MEMO) || "null");
+      return m && Date.now() - m.t < GPU_MEMO_MS ? m.reason : null;
+    } catch (e) { return null; }
+  }
   function startGpu() {
-    var url = null, w = null, timer = null;
-    function finish(gl) {
-      if (fp.gl) return;
+    var memo = readGpuMemo();
+    if (memo) return gpuOnPage(memo + "_remembered");
+    if (!window.Worker || !window.Blob || !window.URL || !URL.createObjectURL) return gpuOnPage("no_worker");
+    var url = null, w = null, timer = null, settled = false;
+    function settle(data) {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
       if (w) w.terminate();
       if (url) URL.revokeObjectURL(url);
-      fp.gl = gl;
-      if (gpuWaiting) gpuWaiting();
+      if (!data.error) return gpuDone({ renderer: data.renderer, vendor: data.vendor, via: "worker" });
+      if (data.error !== "worker_timeout") {
+        try { localStorage.setItem(GPU_MEMO, JSON.stringify({ reason: data.error, t: Date.now() })); } catch (e) { /* storage blocked */ }
+      }
+      gpuOnPage(data.error);
     }
     try {
       url = URL.createObjectURL(new Blob([GL_WORKER], { type: "text/javascript" }));
       w = new Worker(url);
-    } catch (e) { return finish({ renderer: null, vendor: null, error: "worker_blocked" }); }
-    w.addEventListener("message", function (e) { finish(e.data); });
-    w.addEventListener("error", function () { finish({ renderer: null, vendor: null, error: "worker_blocked" }); });
-    // A worker that never answers must not stop the visit being scored.
-    timer = setTimeout(function () { finish({ renderer: null, vendor: null, error: "worker_timeout" }); }, GL_TIMEOUT_MS);
+    } catch (e) { return settle({ error: "worker_blocked" }); }
+    w.addEventListener("message", function (e) { settle(e.data || { error: "worker_error" }); });
+    w.addEventListener("error", function () { settle({ error: "worker_blocked" }); });
+    timer = setTimeout(function () { settle({ error: "worker_timeout" }); }, GL_TIMEOUT_MS);
   }
   function automationGlobals() {
     var re = /cdc_|\$cdc|__playwright|__pw|puppeteer|selenium|webdriver|domAutomation|callPhantom|_phantom|__nightmare|Cypress|__driver|__fxdriver/i;
@@ -206,8 +254,8 @@
     // Weak signals: recorded, not counted towards the verdict.
     if (/Linux/.test(fp.platform || "") && !/Android/.test(fp.ua)) f.push("weak:linux_desktop");
     if (fp.hasFocus === false) f.push("weak:not_focused_at_load");
-    if (fp.gl && fp.gl.error) f.push("weak:gpu_check_failed:" + fp.gl.error);
-    else if (!r) f.push("weak:no_webgl");
+    if (fp.gl && fp.gl.via === "page") f.push("weak:gpu_check_on_page:" + fp.gl.reason);
+    if (!r) f.push("weak:no_webgl");
     return f;
   }
 
@@ -601,10 +649,13 @@
   }
   function permissionsThenReady() {
     if (!navigator.permissions) return ready();
-    navigator.permissions.query({ name: "notifications" }).then(
-      function (r) { fp.notificationQuery = r.state; ready(); },
-      function () { fp.notificationQuery = null; ready(); }
-    );
+    // Some browsers throw straight away for a permission name they don't know.
+    try {
+      navigator.permissions.query({ name: "notifications" }).then(
+        function (r) { fp.notificationQuery = r.state; ready(); },
+        function () { fp.notificationQuery = null; ready(); }
+      );
+    } catch (e) { fp.notificationQuery = null; ready(); }
   }
   function ready() {
     fpReady = true;

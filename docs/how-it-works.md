@@ -56,11 +56,9 @@ on real machines, but useful when you look at a visit by hand:
 - `rtt_0`, which fast connections report
 - `linux_desktop`
 - `not_focused_at_load`
-- `no_webgl`: the browser has no WebGL in workers, such as Safari before
-  version 17
-- `gpu_check_failed:<reason>`: the graphics worker was blocked by the
-  site's security policy (`worker_blocked`), failed to start
-  (`worker_error`) or didn't answer within 5 seconds (`worker_timeout`)
+- `no_webgl`: the browser has no WebGL at all
+- `gpu_check_on_page:<reason>`: the graphics card was read on the page
+  instead of in the background worker (see below)
 
 ## Behaviour checks
 
@@ -143,10 +141,36 @@ agents driving a normal browser usually keep a normal user agent. Claude in
 Chrome, Comet and ChatGPT's agent in your own Chrome all do. That is what
 the behaviour checks are for.
 
+## The graphics check and its fallback
+
+The graphics card name comes from WebGL. Creating a WebGL context is slow
+(see [Performance](performance.md)), so the tag does it in a background
+worker. When the worker can't do it, the tag reads the card on the page
+instead, in its own idle period, and records why:
+
+| Reason | What happened | Remembered |
+|---|---|---|
+| `worker_blocked` | The site's Content Security Policy blocks `blob:` workers. | Yes |
+| `worker_error` | The browser has no `OffscreenCanvas` in workers (older Safari). | Yes |
+| `no_webgl_in_worker` | The browser has no WebGL in workers (some older Safari versions). | Yes |
+| `no_worker` | The browser has no workers at all. | No need |
+| `worker_timeout` | The worker didn't answer within 5 seconds. | No |
+
+"Remembered" reasons are saved in the browser for a week, so the next pages
+skip the worker and go straight to the page check, shown as
+`worker_blocked_remembered` and so on. On a site with a strict security
+policy, this means the browser sends the site's security report about the
+blocked worker once a week per visitor, not on every page view.
+
+Either way the visit gets the same graphics card name. Tested in Chrome
+148, WebKit 27.2 (Safari's engine) and Firefox 159.
+
 ## What it stores
 
 - `localStorage["po_bot_probe_v1"]`: a short record of each of the last 20
   page views (verdict and flags), so you can inspect visits in the browser.
+- `localStorage["po_bot_probe_gpu_v1"]`: only when the graphics worker
+  failed, the reason and the time, for a week.
 - `sessionStorage["po_bot_probe_session_v1"]`: the times of page views in
   this tab, for the fast page hops check. It resets after 30 minutes idle,
   like a GA4 session.

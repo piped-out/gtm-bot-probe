@@ -93,10 +93,26 @@ inside the worker can still take up to about 50 ms on the first page after
 the browser starts, while the graphics driver warms up, but the page
 doesn't wait for it.
 
-Sites whose Content Security Policy doesn't allow `blob:` workers block the
-worker. The check then records `weak:gpu_check_failed:worker_blocked` and
-the visit is scored without the graphics card; see
-[Install](install.md#content-security-policy).
+## When the worker can't be used
+
+Sites whose Content Security Policy blocks `blob:` workers, and older
+Safari, can't run the check in the worker. The tag then reads the graphics
+card on the page in its own idle period, the way earlier versions did (see
+[How it works](how-it-works.md#the-graphics-check-and-its-fallback)).
+Measured with `npm run perf -- --csp`, which blocks the worker:
+
+| Worker blocked | 4x | 6x |
+|---|---|---|
+| Longest single block (the on-page graphics check) | 20.2 ms | 17.7 ms |
+| All of the tag's work for one page view, typical | 35.9 ms | 52.7 ms |
+
+The total is still spread over the whole visit; only the longest block
+counts towards a long task.
+
+That block runs after the page has loaded, in idle time, so it doesn't
+delay anything the visitor sees, and it stays under the 50 ms long-task
+line. On a real desktop's first page after the browser starts it can reach
+about 50 ms, while the graphics driver warms up.
 
 ## Measure it yourself
 
@@ -107,6 +123,7 @@ npm run perf                      # headless, CPU slowed 4x, 5 runs
 npm run perf -- --runs 10 --slowdown 6
 npm run perf -- --headed          # a visible browser with real graphics
 npm run perf -- --no-sandbox      # Linux machines that block Chrome's sandbox
+npm run perf -- --csp             # block the worker, to time the fallback
 ```
 
 The test serves a plain article page with the built tag inline. It times
