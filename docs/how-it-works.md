@@ -74,16 +74,16 @@ All of these count towards the verdict:
 | Flag | What it means |
 |---|---|
 | `untrusted_events:<n>` | Clicks or keys created by a script, not by a person. |
-| `click_without_mouse_path:<k>/<n>` | Most clicks had no mouse movement in the second before. People's mice travel to a button. |
-| `click_dead_centre:<k>/<n>` | A click landed within 1 pixel of an element's exact centre. |
-| `click_zero_press:<k>/<n>` | The mouse button was held for 2 ms or less. People take 50 to 150 ms. |
+| `click_without_mouse_path:<k>/<n>` | Most clicks had no mouse movement just before them. People's mice travel to a button. |
+| `click_dead_centre:<k>/<n>` | A click landed on an element's exact centre. |
+| `click_zero_press:<k>/<n>` | The mouse button was pressed and released faster than a finger can. |
 | `text_without_keystrokes` | Text appeared in a field with no key presses (and it wasn't a paste). |
-| `uniform_typing_sd:<ms>` | Gaps between key presses varied by less than 8 ms. People vary by far more. |
+| `uniform_typing_sd:<ms>` | Gaps between key presses were too even for a person. |
 | `no_mouse_moves` | Clicked or typed on a mouse-driven device without the mouse ever moving. |
-| `scroll_without_input` | The page scrolled several times after loading, with no wheel, trackpad, key, touch or press behind it. |
+| `scroll_without_input` | The page kept scrolling after loading, with no wheel, trackpad, key, touch or press behind it. |
 | `mouse_straight_even:<k>/<n>` | Most mouse strokes were ruler-straight with evenly spaced steps. |
 | `acted_in_background:<kinds>` | Clicked or typed while the tab was hidden or not focused. |
-| `fast_page_hops:<gaps>` | Three page changes in a row in the same tab, each under 2.5 seconds. |
+| `fast_page_hops:<gaps>` | Several page changes in a row in the same tab, each faster than a person reads. |
 | `agent_overlay:<marker>` | An AI agent added its marker to the page, e.g. ChatGPT's `codex-agent-overlay-root` or `data-oai-browser-agent-*` attributes. |
 
 Recorded as weak only:
@@ -92,6 +92,10 @@ Recorded as weak only:
 
 Not moving the mouse is never a flag on its own. Phones, keyboard users and
 people who land and leave all do it.
+
+The exact limits for each check are in `src/bot-probe.js`. They are left
+out of these docs on purpose, so the docs aren't a ready-made list of what
+to fake.
 
 ## Verdicts
 

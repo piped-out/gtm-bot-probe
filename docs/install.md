@@ -82,6 +82,12 @@ the events of one page view together.
 GA4 already filters out known bots on its own list before reporting. The
 visits this tag flags are the ones GA4 let through.
 
+Read the numbers as "at least this much". The tag catches automation and
+AI agents that aren't trying to hide, which is most of them. A determined
+operator who studies the tag can get past it, so `likely_human` means "no
+sign of automation", not proof of a person. The real share of automated
+visits is at least what the tag reports, and may be higher.
+
 ## Use the verdict in other tags
 
 The verdict is in the data layer, so you can use it in other triggers. For
