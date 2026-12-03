@@ -2,8 +2,8 @@
  * Bot / AI-agent probe. Runs as a Google Tag Manager Custom HTML tag.
  *
  * Collects browser fingerprint and behaviour signals, scores them in the
- * browser, saves each visit to localStorage ("po_bot_probe_v1", last 20 visits)
- * and pushes "bot_probe" events to the GTM dataLayer.
+ * browser and pushes "bot_probe" events to the GTM dataLayer. In test mode
+ * it also keeps the last 20 visits in localStorage ("po_bot_probe_v1").
  *
  * Self-contained: paste the built file (dist/bot-probe.min.js) into a GTM
  * Custom HTML tag, or import gtm/bot-probe-gtm-import.json.
@@ -142,7 +142,27 @@
     visibility: document.visibilityState,
     referrer: document.referrer,
   };
-  function collectDevice() {
+  // Device details can't change within a tab, so they are read on the tab's
+  // first page and reused from sessionStorage on later pages (unless the
+  // user agent changed). Automation traces and the console check describe
+  // what is connected to the tab right now, so they run on every page: an
+  // agent can take over a tab mid-visit.
+  var DEVICE = "po_bot_probe_device_v1";
+  var DEVICE_KEYS = ["languages", "screen", "outer", "inner", "dpr", "plugins", "cores", "memory", "rtt",
+    "notificationPermission", "pointerFine", "maxTouchPoints", "tzOffset", "uaData", "gl", "notificationQuery"];
+  var deviceFromTab = false;
+  function loadDevice() {
+    try { var c = JSON.parse(sessionStorage.getItem(DEVICE) || "null"); } catch (e) { c = null; }
+    if (!c || c.ua !== fp.ua) return false;
+    DEVICE_KEYS.forEach(function (k) { fp[k] = c.d[k]; });
+    return (deviceFromTab = true);
+  }
+  function saveDevice() {
+    var d = {};
+    DEVICE_KEYS.forEach(function (k) { d[k] = fp[k]; });
+    try { sessionStorage.setItem(DEVICE, JSON.stringify({ ua: fp.ua, d: d })); } catch (e) { /* storage blocked */ }
+  }
+  function collectScreen() {
     fp.languages = safe(function () { return navigator.languages; });
     fp.screen = { w: screen.width, h: screen.height, aw: screen.availWidth, ah: screen.availHeight };
     fp.outer = { w: outerWidth, h: outerHeight };
@@ -152,14 +172,14 @@
     fp.cores = navigator.hardwareConcurrency;
     fp.memory = navigator.deviceMemory;
     fp.rtt = safe(function () { return navigator.connection ? navigator.connection.rtt : null; });
-    fp.lies = safe(lies);
+  }
+  function collectBrowser() {
     fp.notificationPermission = safe(function () { return Notification.permission; });
     fp.pointerFine = matchMedia("(pointer: fine)").matches;
     fp.maxTouchPoints = navigator.maxTouchPoints;
     // The offset, not the zone name: Intl's zone lookup costs ~40ms on a slow phone.
     fp.tzOffset = new Date().getTimezoneOffset();
     if (navigator.userAgentData) fp.uaData = { platform: navigator.userAgentData.platform, mobile: navigator.userAgentData.mobile };
-    recordArrival();
   }
   // ---------------- Self-declared bots ----------------
   // Bots, crawlers and test tools that name themselves in the user agent.
@@ -220,7 +240,7 @@
     }
     return found.length ? found.join("|").slice(0, 100) : null;
   }
-  function collectGlobals() { fp.automationGlobals = safe(automationGlobals); }
+  function collectAutomationTraces() { fp.automationGlobals = safe(automationGlobals); fp.lies = safe(lies); }
   function collectConsoleAndNames() { fp.cdpConsole = safe(cdpConsole); fp.declaredBot = declaredBot(fp.ua); }
 
   function gpuBucket(r) {
@@ -547,7 +567,7 @@
       device: {
         ua: fp.ua, platform: fp.platform, tzOffset: fp.tzOffset, gpu: fp.gl && fp.gl.renderer,
         screen: fp.screen.w + "x" + fp.screen.h, window: fp.outer.w + "x" + fp.outer.h,
-        dpr: fp.dpr, rtt: fp.rtt, plugins: fp.plugins, cores: fp.cores, memory: fp.memory,
+        fromTab: deviceFromTab, dpr: fp.dpr, rtt: fp.rtt, plugins: fp.plugins, cores: fp.cores, memory: fp.memory,
         languages: fp.languages, uaPlatform: fp.uaData && fp.uaData.platform,
       },
       behaviour: {
@@ -560,26 +580,21 @@
       },
     };
   }
-  function compact(rec) {
-    var bh = rec.behaviour;
-    return {
-      id: rec.id, ts: rec.ts, url: rec.url, verdict: rec.verdict, gpu_bucket: rec.gpu_bucket,
-      fingerprint_flags: rec.fingerprint_flags, behaviour_flags: rec.behaviour_flags, device: rec.device,
-      behaviour: { elapsedMs: bh.elapsedMs, moves: bh.moves, clicks: bh.clicks.length, keys: bh.keys, scrolls: bh.scrolls, wheels: bh.wheels, visibleMs: bh.visibleMs, sessionPages: bh.sessionPages },
-    };
-  }
 
   function save() {
     if (!fpReady) return null;
     dirty = false;
     checkNavigation();
     var rec = record();
-    try {
-      var all = JSON.parse(localStorage.getItem(STORE) || "[]");
-      all = all.filter(function (v) { return v.id !== id; });
-      all.push(TEST ? rec : compact(rec));
-      localStorage.setItem(STORE, JSON.stringify(all.slice(-MAX_VISITS)));
-    } catch (e) { /* storage blocked: dataLayer still gets the result */ }
+    // Visit history is for testing only; normal pages store nothing here.
+    if (TEST) {
+      try {
+        var all = JSON.parse(localStorage.getItem(STORE) || "[]");
+        all = all.filter(function (v) { return v.id !== id; });
+        all.push(rec);
+        localStorage.setItem(STORE, JSON.stringify(all.slice(-MAX_VISITS)));
+      } catch (e) { /* storage blocked: dataLayer still gets the result */ }
+    }
     if (rec.verdict !== lastPushedVerdict) {
       lastPushedVerdict = rec.verdict;
       window.dataLayer = window.dataLayer || [];
@@ -634,13 +649,18 @@
   }
 
   // ---------------- Start ----------------
-  // Nothing heavy runs until the page has finished loading. Then the
-  // graphics worker starts, and the other checks run one small step per idle
-  // period while it works. Scoring waits for the worker's answer.
-  var steps = [startGpu, collectDevice, collectGlobals, collectConsoleAndNames];
+  // Nothing heavy runs until the page has finished loading. On the tab's
+  // first page the graphics worker starts, and the other checks run one
+  // small step per idle period while it works; scoring waits for the
+  // worker's answer. Later pages reuse the device details and run only the
+  // per-page steps.
+  var FIRST_PAGE = [startGpu, collectScreen, collectBrowser];
+  var EVERY_PAGE = [recordArrival, collectAutomationTraces, collectConsoleAndNames];
+  var steps = [];
   function nextStep() {
     if (!steps.length) {
-      if (fp.gl) permissionsThenReady();
+      if (deviceFromTab) ready();
+      else if (fp.gl) permissionsThenReady();
       else gpuWaiting = permissionsThenReady;
       return;
     }
@@ -658,10 +678,16 @@
     } catch (e) { fp.notificationQuery = null; ready(); }
   }
   function ready() {
+    if (!deviceFromTab) saveDevice();
     fpReady = true;
     idle(save); // the first score and dataLayer push, in its own idle period
   }
-  function begin() { idle(nextStep); }
+  function begin() {
+    idle(function () {
+      steps = loadDevice() ? EVERY_PAGE.slice() : FIRST_PAGE.concat(EVERY_PAGE);
+      idle(nextStep);
+    });
+  }
   if (document.readyState === "complete") begin();
   else addEventListener("load", begin);
 

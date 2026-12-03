@@ -47,11 +47,15 @@ function instrument() {
   };
 }
 
-async function visit(browser, url) {
+async function newTab(browser) {
   const page = await browser.newPage();
   await page.setViewport({ width: 1280, height: 800 });
   await page.evaluateOnNewDocument(instrument);
   await page.emulateCPUThrottling(SLOWDOWN);
+  return page;
+}
+
+async function visit(page, url) {
   await page.goto(url, { waitUntil: "load" });
   await new Promise(r => setTimeout(r, 1500)); // idle-time checks run after load
 
@@ -64,9 +68,7 @@ async function visit(browser, url) {
   await page.click("#go");
   await new Promise(r => setTimeout(r, 3000)); // let the throttled save run
 
-  const out = await page.evaluate(() => ({ startup: window.__startup, log: window.__perf }));
-  await page.close();
-  return out;
+  return page.evaluate(() => ({ startup: window.__startup, log: window.__perf }));
 }
 
 const stats = xs => {
@@ -83,8 +85,11 @@ const ms = x => x.toFixed(2) + " ms";
   const runs = [];
   for (let i = 0; i < RUNS; i++) {
     // A fresh browser each run, so the first-page graphics check is included.
+    // The second page view is in the same tab, as when a visitor clicks
+    // through, so it reuses the device details.
     const browser = await puppeteer.launch({ headless: !HEADED, args: NO_SANDBOX ? ["--no-sandbox"] : [] });
-    runs.push({ first: await visit(browser, url), second: await visit(browser, url) });
+    const page = await newTab(browser);
+    runs.push({ first: await visit(page, url), second: await visit(page, url + "?page=2") });
     await browser.close();
   }
   server.close();
@@ -95,6 +100,9 @@ const ms = x => x.toFixed(2) + " ms";
   console.log("Chrome " + (HEADED ? "headed" : "headless") + ", CPU slowed " + SLOWDOWN + "x, " + RUNS + " runs x 2 page views" + (CSP ? ", workers blocked" : "") + "\n");
   console.log("start-up (tag script runs)     median " + ms(stats(runs.flatMap(r => [r.first.startup, r.second.startup])).median) +
     ", max " + ms(stats(runs.flatMap(r => [r.first.startup, r.second.startup])).max));
+  const total = v => v.startup + v.log.reduce((a, x) => a + x[1], 0);
+  console.log("total, 1st page in a tab       median " + ms(stats(runs.map(r => total(r.first))).median));
+  console.log("total, later pages in the tab  median " + ms(stats(runs.map(r => total(r.second))).median));
   const idleFirst = stats(runs.flatMap(r => r.first.log.filter(x => x[0] === "idle").map(x => x[1])));
   const idleSecond = stats(runs.flatMap(r => r.second.log.filter(x => x[0] === "idle").map(x => x[1])));
   console.log("idle-time work, 1st page       median " + ms(idleFirst.median) + ", max " + ms(idleFirst.max));

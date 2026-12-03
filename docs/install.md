@@ -103,8 +103,11 @@ tag runs on most pages.
 ## Consent
 
 The tag reads device details: screen and window size, graphics card name,
-plugin count, CPU cores, language and time zone offset. It also stores a
-short record in the browser's `localStorage` and `sessionStorage`.
+plugin count, CPU cores, language and time zone offset. It also stores the
+page view times and those device details in the browser's
+`sessionStorage`, which is cleared when the tab closes. On sites with a
+strict security policy it keeps one note in `localStorage` for a week (see
+below).
 
 Under UK and EU rules (PECR and the ePrivacy Directive) both reading device
 details and storing data on a device can need consent. An exception exists

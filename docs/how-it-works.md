@@ -13,11 +13,18 @@ again whenever the verdict changes.
 1. **The tag starts** (Tag Manager fires it on DOM Ready). It reads a few
    cheap values at once, such as the automation flag and the user agent. It
    starts listening to mouse, keyboard, scroll and page visibility events.
-2. **After the page's `load` event**, it starts a background worker that
-   reads the graphics card name, then runs the other browser checks in
-   three small steps while the worker works. Each step waits until the
-   browser is idle, so none of them gets in the way of the page loading or
-   responding.
+2. **After the page's `load` event**, it runs the browser checks in small
+   steps, each waiting until the browser is idle, so none of them gets in
+   the way of the page loading or responding.
+   - On the first page in a tab, it starts a background worker that reads
+     the graphics card name, and reads the screen, window and other device
+     details in two steps while the worker works.
+   - Later pages in the same tab reuse those device details: they can't
+     change mid-visit.
+   - On every page, it checks for automation tool traces and whether
+     something is reading the console, and looks for bot names in the user
+     agent. These describe what is connected to the tab right now, and an
+     AI agent can take over a tab halfway through a visit.
 3. **First verdict.** When the browser checks and the worker are done, it
    works out a verdict in the next idle period and pushes the first
    `bot_probe` event.
@@ -167,13 +174,18 @@ Either way the visit gets the same graphics card name. Tested in Chrome
 
 ## What it stores
 
-- `localStorage["po_bot_probe_v1"]`: a short record of each of the last 20
-  page views (verdict and flags), so you can inspect visits in the browser.
+- `sessionStorage["po_bot_probe_device_v1"]`: the device details read on
+  the tab's first page (screen, window, graphics card and so on), so later
+  pages in the tab don't read them again. If the user agent changes, they
+  are read afresh.
 - `localStorage["po_bot_probe_gpu_v1"]`: only when the graphics worker
   failed, the reason and the time, for a week.
 - `sessionStorage["po_bot_probe_session_v1"]`: the times of page views in
   this tab, for the fast page hops check. It resets after 30 minutes idle,
   like a GA4 session.
+
+In test mode only, `localStorage["po_bot_probe_v1"]` also keeps the full
+record of the last 20 test page views. Normal pages don't write it.
 
 It sets no cookies and sends nothing itself. Only the data layer event
 leaves the tag, and only your own tags send it anywhere.
@@ -192,12 +204,11 @@ reference number gets `read_hidden_text`. One that clicks the hidden link
 gets `clicked_hidden_link`. Both exist only inside the test box, never on
 normal pages.
 
-In test mode the full record is kept in `localStorage` rather than the
-short one.
+In test mode the full record of each page view is kept in `localStorage`,
+the last 20 of them. `window.__botProbe.history()` returns them.
 
-On any page, `window.__botProbe.current()` returns the live record and
-`window.__botProbe.history()` the stored page views. They're handy in the
-browser console.
+On any page, `window.__botProbe.current()` returns the live record. It's
+handy in the browser console.
 
 ## What it can't see
 
