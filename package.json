@@ -8,6 +8,7 @@
     "build": "node build.js",
     "fetch-test-data": "sh test/fetch-test-data.sh",
     "test": "node test/user-agents-test.js",
+    "test:hook": "node test/hook-test.js",
     "perf": "node test/perf.js"
   },
   "devDependencies": {

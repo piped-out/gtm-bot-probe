@@ -1,12 +1,14 @@
 /*
- * Bot / AI-agent probe. Runs as a Google Tag Manager Custom HTML tag.
+ * Bot / AI-agent probe.
  *
  * Collects browser fingerprint and behaviour signals, scores them in the
- * browser and pushes "bot_probe" events to the GTM dataLayer. In test mode
- * it also keeps the last 20 visits in localStorage ("po_bot_probe_v1").
+ * browser, and sends each new verdict as a "bot_probe" dataLayer event and
+ * a "botprobe" event on window. In test mode it also keeps the last 20
+ * visits in localStorage ("po_bot_probe_v1").
  *
  * Self-contained: paste the built file (dist/bot-probe.min.js) into a GTM
- * Custom HTML tag, or import gtm/bot-probe-gtm-import.json.
+ * Custom HTML tag, import gtm/bot-probe-gtm-import.json, or load it on the
+ * page with a <script> tag.
  *
  * Test mode: add ?botprobe=1 to the URL. Shows a panel with a small task
  * (type a code word, submit) and the verdict, so an agent can report back
@@ -549,7 +551,20 @@
   }
 
   // ---------------- Storage and dataLayer ----------------
-  var lastPushedVerdict = null;
+  var lastPushedVerdict = null, lastResult = null;
+
+  function copy(o) { var c = {}; for (var k in o) c[k] = o[k]; return c; }
+
+  // Each new verdict goes out two ways: a "bot_probe" dataLayer event for
+  // Tag Manager, and a "botprobe" browser event on window for sites without
+  // it. Each listener gets its own copy, so one can't change another's.
+  function publish(result) {
+    var dl = copy(result);
+    dl.event = "bot_probe";
+    window.dataLayer = window.dataLayer || [];
+    window.dataLayer.push(dl);
+    window.dispatchEvent(new CustomEvent("botprobe", { detail: copy(result) }));
+  }
 
   function record() {
     var fpFlags = fingerprintFlags();
@@ -597,16 +612,15 @@
     }
     if (rec.verdict !== lastPushedVerdict) {
       lastPushedVerdict = rec.verdict;
-      window.dataLayer = window.dataLayer || [];
-      window.dataLayer.push({
-        event: "bot_probe",
+      lastResult = {
         bot_probe_id: id,
         bot_probe_verdict: rec.verdict,
         bot_probe_gpu_bucket: rec.gpu_bucket,
         bot_probe_declared_bot: fp.declaredBot || "",
         bot_probe_fingerprint_flags: strong(rec.fingerprint_flags).join(","),
         bot_probe_behaviour_flags: strong(rec.behaviour_flags).join(","),
-      });
+      };
+      publish(lastResult);
     }
     render(rec);
     return rec;
@@ -696,6 +710,8 @@
 
   window.__botProbe = {
     current: function () { return fpReady ? record() : null; },
+    // The last result sent out, for code that starts listening late.
+    latest: function () { return lastResult && copy(lastResult); },
     history: function () { return JSON.parse(localStorage.getItem(STORE) || "[]"); },
     fingerprint: fp,
   };

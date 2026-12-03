@@ -5,12 +5,14 @@ in two parts:
 - **browser checks**: what the browser says about itself
 - **behaviour checks**: how the visitor moves, clicks, types and scrolls
 
-From these it picks a verdict and pushes it to the data layer. It pushes
-again whenever the verdict changes.
+From these it picks a verdict and sends it out as a `bot_probe` data layer
+event (for Tag Manager) and a `botprobe` browser event (for everything
+else). It sends again whenever the verdict changes.
 
 ## When things happen
 
-1. **The tag starts** (Tag Manager fires it on DOM Ready). It reads a few
+1. **The tag starts** (Tag Manager fires it on DOM Ready, or the page
+   loads the script). It reads a few
    cheap values at once, such as the automation flag and the user agent. It
    starts listening to mouse, keyboard, scroll and page visibility events.
 2. **After the page's `load` event**, it runs the browser checks in small
@@ -191,8 +193,9 @@ Either way the visit gets the same graphics card name. Tested in Chrome
 In test mode only, `localStorage["po_bot_probe_v1"]` also keeps the full
 record of the last 20 test page views. Normal pages don't write it.
 
-It sets no cookies and sends nothing itself. Only the data layer event
-leaves the tag, and only your own tags send it anywhere.
+It sets no cookies and sends nothing over the network itself. The result
+only leaves the tag as the data layer and browser events, and only your
+own tags or code send it anywhere.
 
 ## Test mode
 
@@ -211,8 +214,9 @@ normal pages.
 In test mode the full record of each page view is kept in `localStorage`,
 the last 20 of them. `window.__botProbe.history()` returns them.
 
-On any page, `window.__botProbe.current()` returns the live record. It's
-handy in the browser console.
+On any page, `window.__botProbe.current()` returns the live record, and
+`window.__botProbe.latest()` the last result sent out. Both are handy in
+the browser console.
 
 ## What it can't see
 

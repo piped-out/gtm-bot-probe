@@ -1,7 +1,9 @@
 # gtm-bot-probe
 
-A Google Tag Manager tag that labels each visit as a person, a bot or an AI
-agent, and sends the label to GA4 so you can filter or report on it.
+A browser tag that labels each visit as a person, a bot or an AI agent, and
+sends the label to GA4 so you can filter or report on it. Install it through
+Google Tag Manager, or add it to your pages directly and pass the label to
+GA4 or any other analytics tool.
 
 - **Catches what GA4 lets through:** automated browsers, AI agents driving
   a real browser, SEO and speed tools, and rendering crawlers.
@@ -28,14 +30,16 @@ It combines two kinds of evidence:
   scrolling with no wheel or touch, acting in a hidden tab, racing between
   pages, and AI agent markers on the page.
 
-It pushes a `bot_probe` event to the data layer with a verdict such as
-`likely_human`, `clean_no_interaction`, `declared_bot`, `headless_bot` or
-`agent_real_browser`, and pushes again if the verdict changes.
+It sends out a verdict such as `likely_human`, `clean_no_interaction`,
+`declared_bot`, `headless_bot` or `agent_real_browser`, and sends again if
+the verdict changes. Tag Manager gets it as a `bot_probe` data layer event;
+other code gets it as a `botprobe` event on `window`.
 
 ## Docs
 
-- [Install](docs/install.md): import the container file, set your GA4 ID,
-  check it works, report on it in GA4, consent.
+- [Install](docs/install.md): with Tag Manager (import the container
+  file) or without it (one script and a few lines of code), check it
+  works, report on it in GA4, consent.
 - [How it works](docs/how-it-works.md): every check, every verdict, what it
   stores, test mode, and what it can't see.
 - [Performance](docs/performance.md): what it costs the page, measured, and
@@ -43,11 +47,27 @@ It pushes a `bot_probe` event to the data layer with a verdict such as
 
 ## Quick start
 
+With Tag Manager:
+
 1. In Tag Manager, open **Admin**, then **Import Container**. Choose
    [`gtm/bot-probe-gtm-import.json`](gtm/bot-probe-gtm-import.json) and
    **Merge** it into a workspace.
 2. Set the variable `C - GA4 measurement ID` to your GA4 measurement ID.
 3. Preview, load a page, and look for the `bot_probe` event.
+
+Without Tag Manager, copy `dist/bot-probe.min.js` to your site and add:
+
+```html
+<script src="/js/bot-probe.min.js" async></script>
+<script>
+  addEventListener("botprobe", function (e) {
+    gtag("event", "bot_probe", e.detail);
+  });
+</script>
+```
+
+See [Install](docs/install.md#without-tag-manager) for other analytics
+tools and frameworks.
 
 Add `?botprobe=1` to a page URL to see a test box with the live verdict,
 and point an AI agent at it to see what it scores.
@@ -58,6 +78,7 @@ and point an AI agent at it to see what it scores.
 npm install
 npm run fetch-test-data   # downloads the user agent lists into test-data/
 npm test                  # fails if any real browser matches a bot name
+npm run test:hook         # checks the result reaches the browser event and data layer
 npm run build             # writes dist/bot-probe.min.js and the import file
 npm run perf              # measures the tag's cost with the CPU slowed 4x
 ```
